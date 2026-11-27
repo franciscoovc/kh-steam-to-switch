@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "KH Steam -> Switch"
-VERSION = "1.1.0"
+VERSION = "1.0.0"
 
 # Switch filename -> (description, tested?)
 GAMES = {

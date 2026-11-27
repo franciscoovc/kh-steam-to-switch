@@ -117,7 +117,7 @@ Restaura en JKSV tu respaldo original (`prueba.zip`) y la Switch vuelve a quedar
 | El programa dice que el respaldo "no parece ser de Kingdom Hearts" | Elegiste un respaldo de otro juego, o la versión Cloud. Haz el paso 1 con la versión nativa. |
 | "JKSV no usa .rar" | Elige el `.zip` que creó JKSV; no lo vuelvas a comprimir con WinRAR. |
 | JKSV no ve el respaldo nuevo | Tiene que estar en la **misma carpeta** que el original y ser `.zip`. |
-| El archivo se guardó en `AppData\...\INetCache` | Pasaba en la versión 1.0 al usar DBI. Actualiza a la versión 1.1 o superior. |
+| El archivo se guardó en una carpeta rara (`AppData\...\INetCache`) | Al convertir, elige el Escritorio en la ventana de "Guardar como". Esa carpeta es una copia temporal que Windows crea cuando eliges el respaldo desde DBI. |
 | La partida sale como dañada | Restaura tu respaldo original y [abre un issue](../../issues) diciendo qué juego intentaste pasar. |
 
 ---
