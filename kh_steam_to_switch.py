@@ -21,19 +21,22 @@ is created next to it.
 from __future__ import annotations
 
 import argparse
+import tempfile
 import os
+import re
 import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 
 APP_NAME = "KH Steam -> Switch"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # Switch filename -> (description, tested?)
 GAMES = {
     "KHIIFM": ("Kingdom Hearts II Final Mix", True),
-    "KHFM": ("Kingdom Hearts Final Mix", False),
+    "KHFM": ("Kingdom Hearts Final Mix", True),
     "KHReCoM": ("Kingdom Hearts Re:Chain of Memories", False),
     "KHFM_Theater": ("Kingdom Hearts Final Mix (Theater)", False),
 }
@@ -46,6 +49,43 @@ MARKERS = ("KH1.5+2.5_system.png", "config1525.dat")
 
 class TransferError(Exception):
     pass
+
+
+def clean_stem(stem: str) -> str:
+    """'pruebakh1[1]' -> 'pruebakh1' (Windows adds [1] to temp copies)."""
+    return re.sub(r"\[\d+\]$", "", stem)
+
+
+def is_temp_copy(path: Path) -> bool:
+    """True when Windows handed us a temporary copy (e.g. a file picked from
+    the Switch over MTP/DBI, or opened straight from a download)."""
+    p = str(path).lower()
+    temp = tempfile.gettempdir().lower()
+    return ("inetcache" in p or "\\appdata\\local\\temp" in p
+            or p.startswith(temp))
+
+
+def desktop_dir() -> Path:
+    home = Path(os.environ.get("USERPROFILE", Path.home()))
+    for d in (home / "Desktop", home / "Escritorio",
+              Path(os.environ.get("OneDrive", home)) / "Desktop",
+              Path(os.environ.get("OneDrive", home)) / "Escritorio"):
+        if d.is_dir():
+            return d
+    return home
+
+
+def default_output(backup: Path) -> Path:
+    folder = desktop_dir() if is_temp_copy(backup) else backup.parent
+    if backup.is_dir():
+        return folder / (backup.name + "_steam")
+    return folder / (clean_stem(backup.stem) + "_steam.zip")
+
+
+def reveal(path: Path) -> None:
+    """Open the file manager with the output selected (Windows only)."""
+    if sys.platform.startswith("win"):
+        subprocess.Popen(["explorer", "/select,", str(path)])
 
 
 # --------------------------------------------------------------------------- #
@@ -99,7 +139,7 @@ def _find_prefix(names: list[str]) -> str:
 def transfer_zip(steam_dir: Path, backup_zip: Path, games: list[str],
                  out_path: Path | None = None) -> tuple[Path, list[str]]:
     if out_path is None:
-        out_path = backup_zip.with_name(backup_zip.stem + "_steam.zip")
+        out_path = default_output(backup_zip)
     if out_path.resolve() == backup_zip.resolve():
         raise TransferError("El archivo de salida no puede ser el mismo que el respaldo original.")
 
@@ -114,6 +154,7 @@ def transfer_zip(steam_dir: Path, backup_zip: Path, games: list[str],
         infos = zin.infolist()
         prefix = _find_prefix([i.filename for i in infos])
         done: list[str] = []
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = out_path.with_suffix(".tmp")
         with zipfile.ZipFile(tmp, "w") as zout:
             for info in infos:
@@ -138,7 +179,7 @@ def transfer_zip(steam_dir: Path, backup_zip: Path, games: list[str],
 def transfer_folder(steam_dir: Path, backup_dir: Path, games: list[str],
                     out_path: Path | None = None) -> tuple[Path, list[str]]:
     if out_path is None:
-        out_path = backup_dir.with_name(backup_dir.name + "_steam")
+        out_path = default_output(backup_dir)
     if out_path.exists():
         raise TransferError(f"Ya existe la carpeta de salida:\n{out_path}\nBórrala o renómbrala primero.")
 
@@ -159,15 +200,16 @@ def transfer_folder(steam_dir: Path, backup_dir: Path, games: list[str],
     return out_path, done
 
 
-def transfer(steam_dir: Path, backup: Path, games: list[str]) -> tuple[Path, list[str]]:
+def transfer(steam_dir: Path, backup: Path, games: list[str],
+             out_path: Path | None = None) -> tuple[Path, list[str]]:
     if not games:
         raise TransferError("Selecciona al menos un juego.")
     if not steam_dir.is_dir():
         raise TransferError(f"La carpeta de Steam no existe:\n{steam_dir}")
     if backup.is_file() and zipfile.is_zipfile(backup):
-        return transfer_zip(steam_dir, backup, games)
+        return transfer_zip(steam_dir, backup, games, out_path)
     if backup.is_dir():
-        return transfer_folder(steam_dir, backup, games)
+        return transfer_folder(steam_dir, backup, games, out_path)
     if backup.suffix.lower() == ".rar":
         raise TransferError("JKSV no usa .rar. Selecciona el .zip original que creó JKSV.")
     raise TransferError(f"El respaldo debe ser un .zip o una carpeta de JKSV:\n{backup}")
@@ -222,8 +264,22 @@ def run_gui() -> None:
 
     def go():
         games = [g for g, v in game_vars.items() if v.get()]
+        backup = Path(backup_var.get().strip())
+        out_path = None
+        if backup.is_file():
+            suggested = default_output(backup)
+            chosen = filedialog.asksaveasfilename(
+                title="Guardar el respaldo convertido",
+                initialdir=str(suggested.parent),
+                initialfile=suggested.name,
+                defaultextension=".zip",
+                filetypes=[("Respaldo JKSV", "*.zip")],
+            )
+            if not chosen:
+                return
+            out_path = Path(chosen)
         try:
-            out, done = transfer(Path(steam_var.get().strip()), Path(backup_var.get().strip()), games)
+            out, done = transfer(Path(steam_var.get().strip()), backup, games, out_path)
         except TransferError as e:
             messagebox.showerror(APP_NAME, str(e))
             return
@@ -234,9 +290,11 @@ def run_gui() -> None:
             APP_NAME,
             "¡Listo!\n\nArchivos pasados: " + ", ".join(done) +
             f"\n\nSe creó:\n{out}\n\n"
-            "Copia ese archivo a la SD en la misma carpeta de JKSV donde está el respaldo original "
-            "y en la Switch elige Restore sobre él."
+            "Ahora arrastra ese archivo a la SD, en la misma carpeta de JKSV donde está el "
+            "respaldo original (si usas DBI: 1: SD Card > JKSV > KINGDOM HEARTS...), "
+            "y en la Switch elige Restore sobre él.\n\nSe abrirá la carpeta con el archivo seleccionado."
         )
+        reveal(out)
 
     ttk.Button(frm, text="Convertir", command=go).grid(row=6, column=0, columnspan=2, pady=12)
     ttk.Label(frm, text="Haz siempre un respaldo antes. El respaldo original no se modifica.",
